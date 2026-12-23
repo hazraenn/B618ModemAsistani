@@ -400,7 +400,7 @@ class MainActivity : AppCompatActivity() {
                 setLoading(true, "Kazanan bant kilitleniyor: ${best.label}...")
                 withContext(Dispatchers.IO) { hilinkClient?.setLteBands(best.bands) }
                 delay(3500)
-                withContext(Dispatchers.IO) { hilinkClient?.fetchSignalData() }.getOrNull()?.let { renderSignal(it) }
+                withContext(Dispatchers.IO) { hilinkClient?.fetchSignalData() }?.getOrNull()?.let { renderSignal(it) }
             }
             tvOptimizeReport.text = sorted.mapIndexed { i, r ->
                 val mark = if (i == 0) "★ SEÇİLEN: " else "${i + 1}. "
