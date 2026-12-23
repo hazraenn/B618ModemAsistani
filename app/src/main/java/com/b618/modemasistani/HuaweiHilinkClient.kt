@@ -1,0 +1,204 @@
+package com.b618.modemasistani
+
+import android.util.Base64
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
+
+class HuaweiHilinkClient(private val rawHost: String) {
+
+    private val baseUrl: String = if (rawHost.startsWith("http")) {
+        rawHost.trimEnd('/')
+    } else {
+        "http://${rawHost.trim().trimEnd('/')}"
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .build()
+
+    private var sessionCookie: String = ""
+    private var requestToken: String = ""
+    private val xmlMediaType = "application/xml; charset=utf-8".toMediaType()
+
+    private fun extractTag(xml: String, tag: String): String? {
+        val matcher = Pattern.compile("<$tag>(.*?)</$tag>", Pattern.DOTALL).matcher(xml)
+        return if (matcher.find()) matcher.group(1)?.trim() else null
+    }
+
+    private fun sha256Hex(input: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val bytes = md.digest(input.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun base64(input: String): String {
+        return Base64.encodeToString(input.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+    }
+
+    private fun parseNumber(raw: String?): Int? {
+        if (raw.isNullOrBlank()) return null
+        val match = Pattern.compile("-?\\d+").matcher(raw)
+        return if (match.find()) match.group()?.toIntOrNull() else null
+    }
+
+    private fun refreshSesTokInfo() {
+        val reqBuilder = Request.Builder().url("$baseUrl/api/webserver/SesTokInfo").get()
+        if (sessionCookie.isNotEmpty()) {
+            reqBuilder.header("Cookie", sessionCookie)
+        }
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            val ses = extractTag(body, "SesInfo")
+            val tok = extractTag(body, "TokInfo")
+            if (!ses.isNullOrEmpty()) sessionCookie = ses
+            if (!tok.isNullOrEmpty()) requestToken = tok
+            val setCookie = resp.header("Set-Cookie")
+            if (sessionCookie.isEmpty() && !setCookie.isNullOrEmpty()) {
+                sessionCookie = setCookie.substringBefore(";")
+            }
+        }
+    }
+
+    private fun getXml(path: String): String {
+        val reqBuilder = Request.Builder().url("$baseUrl$path").get()
+        if (sessionCookie.isNotEmpty()) reqBuilder.header("Cookie", sessionCookie)
+        if (requestToken.isNotEmpty()) reqBuilder.header("__RequestVerificationToken", requestToken)
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            val nextTok = resp.header("__RequestVerificationToken")
+            if (!nextTok.isNullOrEmpty()) requestToken = nextTok
+            return resp.body?.string().orEmpty()
+        }
+    }
+
+    private fun postXml(path: String, xmlBody: String): String {
+        val reqBuilder = Request.Builder()
+            .url("$baseUrl$path")
+            .post(xmlBody.toRequestBody(xmlMediaType))
+        if (sessionCookie.isNotEmpty()) reqBuilder.header("Cookie", sessionCookie)
+        if (requestToken.isNotEmpty()) reqBuilder.header("__RequestVerificationToken", requestToken)
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            val nextTok = resp.header("__RequestVerificationToken")
+            if (!nextTok.isNullOrEmpty()) requestToken = nextTok.split("#").first()
+            return resp.body?.string().orEmpty()
+        }
+    }
+
+    fun login(username: String, password: String): Result<Unit> {
+        return try {
+            refreshSesTokInfo()
+            if (requestToken.isEmpty()) {
+                return Result.failure(Exception("Modemden oturum anahtarı alınamadı ($baseUrl)."))
+            }
+
+            val stateXml = getXml("/api/user/state-login")
+            val state = extractTag(stateXml, "State")
+            if (state == "0") {
+                return Result.success(Unit)
+            }
+
+            val passwordType = extractTag(stateXml, "password_type") ?: "4"
+            val encodedPass = if (passwordType == "4") {
+                base64(sha256Hex(username + base64(sha256Hex(password)) + requestToken))
+            } else {
+                base64(password)
+            }
+
+            val body = """<?xml version="1.0" encoding="UTF-8"?>
+<request>
+  <Username>$username</Username>
+  <Password>$encodedPass</Password>
+  <password_type>$passwordType</password_type>
+</request>"""
+
+            val resp = postXml("/api/user/login", body)
+            if (resp.contains("<response>OK</response>")) {
+                refreshSesTokInfo()
+                Result.success(Unit)
+            } else {
+                val errCode = extractTag(resp, "code") ?: "bilinmiyor"
+                val msg = when (errCode) {
+                    "108001", "108002", "108006" -> "Kullanıcı adı veya şifre hatalı."
+                    "108007" -> "Çok fazla hatalı deneme yapıldı. 1 dk bekle."
+                    else -> "Giriş başarısız (Hata kodu: $errCode)."
+                }
+                Result.failure(Exception(msg))
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Modeme ulaşılamadı: ${e.message}"))
+        }
+    }
+
+    fun fetchSignalData(): Result<SignalData> {
+        return try {
+            refreshSesTokInfo()
+            val signalXml = getXml("/api/device/signal")
+            val statusXml = getXml("/api/monitoring/status")
+            val netModeXml = getXml("/api/net/net-mode")
+            val deviceXml = getXml("/api/device/information")
+
+            val netTypeCode = extractTag(statusXml, "CurrentNetworkType")
+            val netType = when (netTypeCode) {
+                "19" -> "4G / 4.5G (LTE)"
+                "101" -> "4.5G+ (LTE-A)"
+                "41" -> "3G (WCDMA)"
+                else -> netTypeCode ?: "--"
+            }
+
+            val data = SignalData(
+                rsrp = parseNumber(extractTag(signalXml, "rsrp")),
+                rsrq = parseNumber(extractTag(signalXml, "rsrq")),
+                sinr = parseNumber(extractTag(signalXml, "sinr")),
+                rssi = parseNumber(extractTag(signalXml, "rssi")),
+                band = extractTag(signalXml, "band") ?: "--",
+                cellId = extractTag(signalXml, "cell_id") ?: "--",
+                dlBandwidth = extractTag(signalXml, "dlbandwidth") ?: "--",
+                ulBandwidth = extractTag(signalXml, "ulbandwidth") ?: "--",
+                networkType = netType,
+                allowedLteBandHex = extractTag(netModeXml, "LTEBand") ?: "--",
+                deviceName = extractTag(deviceXml, "DeviceName") ?: "Huawei B618s-22d"
+            )
+            Result.success(data)
+        } catch (e: Exception) {
+            Result.failure(Exception("Sinyal verisi okunamadı: ${e.message}"))
+        }
+    }
+
+    fun setLteBands(bands: List<Int>?): Result<String> {
+        return try {
+            refreshSesTokInfo()
+            val lteHex = if (bands == null || bands.isEmpty()) {
+                "7FFFFFFFFFFFFFFF"
+            } else {
+                var mask = 0L
+                for (b in bands) {
+                    mask = mask or (1L shl (b - 1))
+                }
+                mask.toString(16)
+            }
+
+            val body = """<?xml version="1.0" encoding="UTF-8"?>
+<request>
+  <NetworkMode>03</NetworkMode>
+  <NetworkBand>3FFFFFFF</NetworkBand>
+  <LTEBand>$lteHex</LTEBand>
+</request>"""
+
+            val resp = postXml("/api/net/net-mode", body)
+            if (resp.contains("<response>OK</response>")) {
+                Result.success(lteHex)
+            } else {
+                val code = extractTag(resp, "code") ?: "bilinmiyor"
+                Result.failure(Exception("Bant değiştirilemedi (Kod: $code)"))
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Bant isteği hatası: ${e.message}"))
+        }
+    }
+}
