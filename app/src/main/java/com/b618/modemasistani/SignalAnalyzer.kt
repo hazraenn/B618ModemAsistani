@@ -30,6 +30,11 @@ object SignalAnalyzer {
         return ((rsrpScore * 0.40) + (sinrScore * 0.40) + (rsrqScore * 0.20)).toInt().coerceIn(0, 100)
     }
 
+    fun calculateEnodebId(cellId: String): String {
+        val id = cellId.trim().toLongOrNull() ?: return "--"
+        return (id / 256L).toString()
+    }
+
     fun rsrpLabel(rsrp: Int?): String = when (rsrp) {
         null -> "Okunamadı"
         in -80..0 -> "Mükemmel"
@@ -56,12 +61,24 @@ object SignalAnalyzer {
         else -> "Zayıf (Çok Yoğun)"
     }
 
+    fun antennaDecision(data: SignalData, history: List<SignalHistoryEntry>): String {
+        val rsrps = history.mapNotNull { it.rsrp }.ifEmpty { listOfNotNull(data.rsrp) }
+        if (rsrps.isEmpty()) return "Dış anten kararı için en az 1 ölçüm gerekiyor."
+        val avgRsrp = rsrps.average()
+        return when {
+            avgRsrp <= -102.0 -> "Dış Anten Kararı: Ortalama RSRP ${avgRsrp.toInt()} dBm (çok zayıf). 2 adet TS-9 uçlu dış mekan anteni belirgin hız artışı sağlar (SMA alma!)."
+            avgRsrp <= -93.0 -> "Dış Anten Kararı: Ortalama RSRP ${avgRsrp.toInt()} dBm. Önce pencere kenarı + bant kilitleme dene; hız hâlâ düşükse 2x TS-9 anten faydalı olur."
+            else -> "Dış Anten Kararı: Ortalama RSRP ${avgRsrp.toInt()} dBm (güçlü). Dış antene gerek yok; odak noktan bant seçimi ve 5 GHz Wi-Fi olmalı."
+        }
+    }
+
     fun diagnose(data: SignalData, history: List<SignalHistoryEntry> = emptyList()): DiagnosisResult {
         if (data.rsrp == null && data.sinr == null && data.rsrq == null) {
             return DiagnosisResult(
                 score = 0,
                 title = "Sinyal Verisi Okunamadı",
                 body = "Modemden RSRP / SINR verisi alınamadı. Wi-Fi bağlantını ve modem şifreni kontrol edip tekrar 'Bağlan ve Ölç' tuşuna bas.",
+                antennaVerdict = antennaDecision(data, history),
                 actionLabel = null,
                 action = AiAction.None,
                 severity = Severity.WARNING
@@ -79,27 +96,35 @@ object SignalAnalyzer {
         val rsrq = data.rsrq
         val band = data.band.trim().removePrefix("B").removePrefix("b")
 
-        // Geçmiş analiz: Bant atlaması ve hücre değişimi tespiti
+        if (data.networkType.contains("3G")) {
+            severity = Severity.CRITICAL
+            reasons.add("• Acil: Modem 3G şebekesine düşmüş! Hemen '4G Sabit' moduna almanı öneriyorum.")
+            action = AiAction.Lock4gOnly
+            actionLabel = "Sadece 4G Moduna Kilitle"
+        }
+
         val recentBands = history.takeLast(8).map { it.band }.filter { it != "--" }.distinct()
         val recentCells = history.takeLast(8).map { it.cellId }.filter { it != "--" }.distinct()
         val bandHopping = recentBands.size >= 2
         val cellHopping = recentCells.size >= 2
 
         if (bandHopping) {
-            severity = Severity.WARNING
-            reasons.add("• AI Tespit: Son ölçümlerde modem B${recentBands.joinToString(" ↔ B")} arasında atlama yaptı. Hızının 10–70 Mbps arası oynamasının ana nedeni bu.")
-            action = AiAction.RunAutoOptimize
-            actionLabel = "En İyi Bandı Otomatik Bul ve Kilitle"
+            if (severity == Severity.GOOD) severity = Severity.WARNING
+            reasons.add("• AI Tespit: Son ölçümlerde modem B${recentBands.joinToString(" ↔ B")} arasında atlama yaptı. Hızın bu yüzden oynuyor.")
+            if (action is AiAction.None) {
+                action = AiAction.RunAutoOptimize
+                actionLabel = "En İyi Bandı Otomatik Bul ve Kilitle"
+            }
         }
 
         if (cellHopping) {
             if (severity == Severity.GOOD) severity = Severity.WARNING
-            reasons.add("• AI Tespit: Modem sürekli farklı baz istasyonu hücresine (${recentCells.size} farklı Cell ID) geçiyor.")
+            reasons.add("• AI Tespit: Modem ${recentCells.size} farklı baz istasyonu hücresine (Cell ID) gidip geliyor.")
         }
 
         if (band == "20" || band == "8") {
-            severity = Severity.WARNING
-            reasons.add("• Karar: Şu an kapsama odaklı ama yavaş/kalabalık olan B$band bandındasın. Daha hızlı B1+B3 bandına geçmeni öneriyorum.")
+            if (severity == Severity.GOOD) severity = Severity.WARNING
+            reasons.add("• Karar: Şu an kapsama odaklı ama yavaş/kalabalık B$band bandındasın. Daha hızlı B1+B3 bandına geçmeni öneriyorum.")
             if (action is AiAction.None) {
                 action = AiAction.LockBand("B1+B3", listOf(1, 3))
                 actionLabel = "B1+B3 Bandını Şimdi Kilitle"
@@ -108,31 +133,31 @@ object SignalAnalyzer {
 
         if (rsrp != null && rsrp < -100) {
             severity = Severity.CRITICAL
-            reasons.add("• RSRP çok düşük ($rsrp dBm): Sinyal eve zayıf giriyor. Modemi mutlaka dışarı bakan pencere kenarına ve yüksekte koy; tüm pencerelerde -100 altıysa 2 adet TS-9 dış anten gerekir.")
+            reasons.add("• RSRP çok düşük ($rsrp dBm): Sinyal eve zayıf giriyor. Modemi dışarı bakan pencere kenarına ve yüksekte koy.")
             if (action is AiAction.None) {
                 action = AiAction.RunAutoOptimize
                 actionLabel = "En İyi Bandı Otomatik Test Et"
             }
         } else if (rsrp != null && rsrp < -90) {
             if (severity == Severity.GOOD) severity = Severity.WARNING
-            reasons.add("• RSRP orta seviyede ($rsrp dBm): Modemi cama birkaç metre daha yaklaştırmak hızı artırır.")
+            reasons.add("• RSRP orta ($rsrp dBm): Modemi cama biraz daha yaklaştırmak hızı artırır.")
         }
 
         if (sinr != null && sinr < 3) {
             severity = Severity.CRITICAL
-            reasons.add("• SINR çok düşük ($sinr dB): Ortamda ciddi parazit veya baz istasyonu yükü var. Önce oto-optimizasyonla temiz bandı bulalım; düzelmezse bağlantıyı yenile.")
+            reasons.add("• SINR çok düşük ($sinr dB): Ortamda parazit veya baz istasyonu yükü yüksek. Oto-optimizasyonla temiz bandı bulalım.")
             if (action is AiAction.None) {
                 action = AiAction.RunAutoOptimize
                 actionLabel = "Temiz Bandı Otomatik Bul"
             }
         } else if (sinr != null && sinr < 13) {
             if (severity == Severity.GOOD) severity = Severity.WARNING
-            reasons.add("• SINR orta ($sinr dB): Modemin yerini birkaç cm/derece çevirip yüksek SINR yakalamaya çalış.")
+            reasons.add("• SINR orta ($sinr dB): Modemi birkaç cm/derece çevirip yüksek SINR yakalamaya çalış.")
         }
 
         if (rsrq != null && rsrq < -14) {
             if (severity == Severity.GOOD) severity = Severity.WARNING
-            reasons.add("• RSRQ düşük ($rsrq dB): Bağlandığın baz istasyonu yoğun. Bağlantıyı yenileyip (yeni IP/oturum) tekrar ölçmek veya bant kilitlemek fayda sağlar.")
+            reasons.add("• RSRQ düşük ($rsrq dB): Bağlandığın baz istasyonu yoğun. Bağlantıyı yenilemek veya bant değiştirmek fayda sağlar.")
             if (action is AiAction.None) {
                 action = AiAction.ReconnectData
                 actionLabel = "Bağlantıyı Yenile (Temiz Oturum)"
@@ -140,7 +165,7 @@ object SignalAnalyzer {
         }
 
         if (score >= 78 && !bandHopping && severity == Severity.GOOD) {
-            reasons.add("• Mükemmel! Modem şu an ideal değerlerle çalışıyor ($score/100). Ev içi cihazlarında hız düşük görünüyorsa 2.4 GHz yerine 5 GHz Wi-Fi ağına bağlı olduğundan emin ol.")
+            reasons.add("• Mükemmel! Modem sağlıklı çalışıyor ($score/100). Ev içi hız düşükse telefonunu 5 GHz Wi-Fi ağına al.")
         } else if (action is AiAction.None && score < 70) {
             action = AiAction.RunAutoOptimize
             actionLabel = "Otomatik En İyi Bandı Bul"
@@ -156,6 +181,7 @@ object SignalAnalyzer {
             score = score,
             title = title,
             body = reasons.joinToString("\n\n"),
+            antennaVerdict = antennaDecision(data, history),
             actionLabel = actionLabel,
             action = action,
             severity = severity
@@ -180,11 +206,49 @@ object SignalAnalyzer {
 
     fun formatRate(bytesPerSec: Long): String {
         val mbps = (bytesPerSec * 8.0) / 1_000_000.0
-        return if (mbps >= 0.1) {
-            String.format("%.1f Mbps", mbps)
-        } else {
-            val kbps = (bytesPerSec * 8.0) / 1_000.0
-            String.format("%.0f Kbps", kbps)
+        return if (mbps >= 0.1) String.format("%.1f Mbps", mbps)
+        else String.format("%.0f Kbps", (bytesPerSec * 8.0) / 1_000.0)
+    }
+
+    fun formatGb(bytes: Long): String {
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return String.format("%.2f GB", gb)
+    }
+
+    fun formatUptime(sec: Long): String {
+        if (sec <= 0L) return "--"
+        val h = sec / 3600
+        val m = (sec % 3600) / 60
+        return "${h}s ${m}dk"
+    }
+
+    fun buildShareReport(
+        data: SignalData,
+        score: Int,
+        speed: SpeedTestResult?,
+        history: List<SignalHistoryEntry>,
+        spots: List<RoomMeasurement>
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("=== Huawei B618s-22d Sinyal Raporu ===")
+        sb.appendLine("Operatör: ${data.operatorName} | Şebeke: ${data.networkType}")
+        sb.appendLine("Cihaz: ${data.deviceName} (FW: ${data.softwareVersion})")
+        sb.appendLine("Aktif Bant: B${data.band} (İzinli: ${formatBandMask(data.allowedLteBandHex)})")
+        sb.appendLine("Cell ID: ${data.cellId} | eNodeB: ${calculateEnodebId(data.cellId)} | PCI: ${data.pci} | BW: ${data.dlBandwidth}")
+        sb.appendLine("RSRP: ${data.rsrp ?: "--"} dBm | SINR: ${data.sinr ?: "--"} dB | RSRQ: ${data.rsrq ?: "--"} dB | RSSI: ${data.rssi ?: "--"} dBm")
+        sb.appendLine("AI Skor: $score / 100")
+        sb.appendLine("WAN IP: ${data.wanIp} | Bağlı Cihaz: ${data.connectedUsers ?: "--"} | Çalışma: ${formatUptime(data.uptimeSeconds)}")
+        sb.appendLine("Veri Kullanımı: İndirme ${formatGb(data.totalDownloadBytes)} / Yükleme ${formatGb(data.totalUploadBytes)}")
+        if (speed != null) {
+            sb.appendLine("Hız Testi: ${String.format("%.1f", speed.downloadMbps)} Mbps | Ping: ${speed.pingMs} ms | Jitter: ${speed.jitterMs} ms")
         }
+        sb.appendLine(antennaDecision(data, history))
+        if (spots.isNotEmpty()) {
+            sb.appendLine("\n--- Oda Ölçümleri ---")
+            spots.sortedByDescending { it.score }.forEachIndexed { i, m ->
+                sb.appendLine("${i + 1}. ${m.roomName}: ${m.score}/100 (RSRP ${m.rsrp ?: "--"}, SINR ${m.sinr ?: "--"}, B${m.band})")
+            }
+        }
+        return sb.toString()
     }
 }

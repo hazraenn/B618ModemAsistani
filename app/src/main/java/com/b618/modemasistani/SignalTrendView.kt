@@ -32,12 +32,12 @@ class SignalTrendView @JvmOverloads constructor(
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.text_secondary)
-        textSize = 28f
+        textSize = 26f
     }
 
     fun updateScores(newScores: List<Int>) {
         scores.clear()
-        scores.addAll(newScores.takeLast(20))
+        scores.addAll(newScores.takeLast(24))
         invalidate()
     }
 
@@ -47,10 +47,9 @@ class SignalTrendView @JvmOverloads constructor(
         val h = height.toFloat()
         val padLeft = 16f
         val padRight = 16f
-        val padTop = 20f
-        val padBottom = 20f
+        val padTop = 18f
+        val padBottom = 18f
 
-        // Background guide lines (0, 50, 100)
         canvas.drawLine(padLeft, padTop, w - padRight, padTop, gridPaint)
         canvas.drawLine(padLeft, h / 2f, w - padRight, h / 2f, gridPaint)
         canvas.drawLine(padLeft, h - padBottom, w - padRight, h - padBottom, gridPaint)

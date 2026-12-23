@@ -16,9 +16,9 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="B618 AI Modem Asistanı v2.0"
+            android:text="B618 AI Pro v3.0"
             android:textColor="@color/text_primary"
-            android:textSize="22sp"
+            android:textSize="23sp"
             android:textStyle="bold" />
 
         <TextView
@@ -26,11 +26,11 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="14dp"
-            android:text="Akıllı karar motoru, otomatik en iyi bant bulucu ve canlı analiz"
+            android:text="AI Karar Motoru • Oto-Bant • Hız/Ping Testi • Bekçi Modu • Rapor"
             android:textColor="@color/text_secondary"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
 
-        <!-- Login Card -->
+        <!-- 1. Login Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -165,7 +165,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Durum: Modeme bağlanılmadı. Wi-Fi ile modeme bağlı olduğundan emin ol."
+                    android:text="Durum: Modeme bağlanılmadı."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
@@ -180,7 +180,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- AI Decision & Auto-Optimizer Card -->
+        <!-- 2. AI Decision + Watchdog + Auto-Optimizer -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -199,7 +199,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="2. AI Karar Motoru ve Oto-Optimizasyon"
+                    android:text="2. AI Karar Motoru ve Bekçi Modu"
                     android:textColor="@color/accent_purple"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -220,9 +220,20 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="3dp"
-                    android:text="Bağlanıp ölçüm yaptığında AI asistan sinyali, bant atlamasını ve yoğunluğu inceleyip tek tıkla uygulanabilir net bir karar üretecek."
+                    android:text="Bağlanıp ölçüm yaptığında AI asistan sinyali, bant atlamasını ve yoğunluğu inceleyip net bir karar üretecek."
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvAntennaVerdict"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@color/card_bg_alt"
+                    android:padding="8dp"
+                    android:text="Dış Anten Kararı: Ölçüm bekleniyor."
+                    android:textColor="@color/accent_teal"
+                    android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAiAction"
@@ -247,6 +258,15 @@
                     android:textStyle="bold"
                     app:backgroundTint="@color/accent_purple" />
 
+                <Switch
+                    android:id="@+id/swWatchdog"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Akıllı Bekçi (Canlı Takipte skor düşerse oto-onar)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp" />
+
                 <TextView
                     android:id="@+id/tvOptimizeReport"
                     android:layout_width="match_parent"
@@ -260,7 +280,54 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Signal Metrics + Trend Chart Card -->
+        <!-- 3. Built-in Real Speed & Ping Test -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            app:cardBackgroundColor="@color/card_bg"
+            app:cardCornerRadius="14dp"
+            app:strokeColor="@color/accent_teal"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3. Gerçek Hız ve Ping Testi"
+                    android:textColor="@color/accent_teal"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvSpeedResult"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="İndirme: -- Mbps | Ping: -- ms | Jitter: -- ms"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSpeedTest"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Hızlı Hız ve Ping Testi Yap (~5 sn)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/bg_dark"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/accent_teal" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- 4. Live Signal, Modem Stats & Trend Chart -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -286,7 +353,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="3. Canlı Sinyal ve Hız"
+                        android:text="4. Canlı Sinyal ve Modem Bilgisi"
                         android:textColor="@color/accent_blue"
                         android:textSize="15sp"
                         android:textStyle="bold" />
@@ -311,7 +378,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Modem: -- | Şebeke: -- | Aktif Bant: --"
+                    android:text="Operatör: -- | Şebeke: -- | Aktif Bant: --"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
@@ -320,9 +387,18 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="3dp"
-                    android:text="Anlık İndirme: -- | Yükleme: -- | Bağlı Cihaz: --"
+                    android:text="Anlık: ↓ -- | ↑ -- | Cihaz: -- | Çalışma: --"
                     android:textColor="@color/accent_green"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvExtraInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="WAN IP: -- | Toplam Veri: ↓ -- / ↑ --"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -419,7 +495,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="RSRQ (Kalite/Yoğunluk)"
+                            android:text="RSRQ (Yoğunluk)"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
 
@@ -454,7 +530,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="RSSI / Cell ID"
+                            android:text="RSSI / Kule Bilgisi"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
 
@@ -472,18 +548,17 @@
                             android:id="@+id/tvCellInfo"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Cell: -- | BW: --"
+                            android:text="eNodeB: -- | PCI: --"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Sparkline Trend Chart -->
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="Canlı Skor Geçmişi (Son 20 ölçüm)"
+                    android:text="Canlı Skor Grafiği (Son 24 ölçüm)"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp" />
 
@@ -524,10 +599,21 @@
                         android:textColor="@color/text_primary"
                         app:strokeColor="@color/divider" />
                 </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnShareReport"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Tüm Sinyal Raporunu Paylaş / Kopyala"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_green"
+                    app:strokeColor="@color/accent_green" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Manual Band Lock + Quick Modem Tools Card -->
+        <!-- 5. Manual Band Lock, 4G Lock & Quick Modem Tools -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -546,7 +632,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="4. Manuel Bant Kilitleme ve Modem Araçları"
+                    android:text="5. Bant Kilitleme, 4G Sabit ve Araçlar"
                     android:textColor="@color/accent_blue"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -563,7 +649,38 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnLock4g"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:text="Sadece 4G"
+                        android:textAllCaps="false"
+                        android:textColor="@color/accent_green"
+                        app:strokeColor="@color/accent_green" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnModeAuto"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:text="3G/4G Oto"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_secondary"
+                        app:strokeColor="@color/divider" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
                     android:orientation="horizontal">
 
                     <Button
@@ -679,7 +796,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Room Placement Finder Card (Persistent) -->
+        <!-- 6. Room Placement Finder Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -698,7 +815,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="5. Evde En İyi Yer Bulucu (Kalıcı Hafıza)"
+                    android:text="6. Evde En İyi Yer Bulucu (Kalıcı Hafıza)"
                     android:textColor="@color/accent_amber"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -707,7 +824,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Modemi farklı pencerelere taşıyıp kaydet. Uygulamayı kapatsan bile ölçümlerin saklanır."
+                    android:text="Modemi farklı pencerelere taşıyıp kaydet. En yüksek skorlu yer otomatik en üste çıkar."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 

@@ -119,6 +119,10 @@ class HuaweiHilinkClient(private val rawHost: String) {
         }
     }
 
+    private fun safeGetXml(path: String): String {
+        return try { getXml(path) } catch (_: Exception) { "" }
+    }
+
     private fun postXml(path: String, xmlBody: String): String {
         val reqBuilder = Request.Builder()
             .url("$baseUrl$path")
@@ -185,10 +189,11 @@ class HuaweiHilinkClient(private val rawHost: String) {
                 return Result.failure(Exception("Modem sinyal izni vermedi (Kod: $errCode). Tekrar 'Bağlan ve Ölç'e bas."))
             }
 
-            val statusXml = getXml("/api/monitoring/status")
-            val netModeXml = getXml("/api/net/net-mode")
-            val deviceXml = getXml("/api/device/information")
-            val trafficXml = try { getXml("/api/monitoring/traffic-statistics") } catch (_: Exception) { "" }
+            val statusXml = safeGetXml("/api/monitoring/status")
+            val netModeXml = safeGetXml("/api/net/net-mode")
+            val deviceXml = safeGetXml("/api/device/information")
+            val trafficXml = safeGetXml("/api/monitoring/traffic-statistics")
+            val plmnXml = safeGetXml("/api/net/current-plmn")
 
             val netTypeCode = extractTag(statusXml, "CurrentNetworkType")
             val netType = when (netTypeCode) {
@@ -203,15 +208,24 @@ class HuaweiHilinkClient(private val rawHost: String) {
                 rsrq = parseNumber(extractTag(signalXml, "rsrq")),
                 sinr = parseNumber(extractTag(signalXml, "sinr")),
                 rssi = parseNumber(extractTag(signalXml, "rssi")),
+                pci = extractTag(signalXml, "pci") ?: "--",
                 band = extractTag(signalXml, "band") ?: "--",
                 cellId = extractTag(signalXml, "cell_id") ?: "--",
                 dlBandwidth = extractTag(signalXml, "dlbandwidth") ?: "--",
                 ulBandwidth = extractTag(signalXml, "ulbandwidth") ?: "--",
                 networkType = netType,
+                networkModeCode = extractTag(netModeXml, "NetworkMode") ?: "03",
                 allowedLteBandHex = extractTag(netModeXml, "LTEBand") ?: "--",
                 deviceName = extractTag(deviceXml, "DeviceName") ?: "Huawei B618s-22d",
+                softwareVersion = extractTag(deviceXml, "SoftwareVersion") ?: "--",
+                operatorName = extractTag(plmnXml, "FullName") ?: extractTag(plmnXml, "ShortName") ?: "--",
+                wanIp = extractTag(statusXml, "WanIPAddress") ?: "--",
+                signalBars = extractTag(statusXml, "SignalIcon")?.toIntOrNull(),
                 downloadRateBps = extractTag(trafficXml, "CurrentDownloadRate")?.toLongOrNull() ?: 0L,
                 uploadRateBps = extractTag(trafficXml, "CurrentUploadRate")?.toLongOrNull() ?: 0L,
+                totalDownloadBytes = extractTag(trafficXml, "TotalDownload")?.toLongOrNull() ?: 0L,
+                totalUploadBytes = extractTag(trafficXml, "TotalUpload")?.toLongOrNull() ?: 0L,
+                uptimeSeconds = extractTag(trafficXml, "CurrentConnectTime")?.toLongOrNull() ?: 0L,
                 connectedUsers = extractTag(statusXml, "CurrentWifiUser")?.toIntOrNull()
             )
             Result.success(data)
@@ -220,7 +234,7 @@ class HuaweiHilinkClient(private val rawHost: String) {
         }
     }
 
-    fun setLteBands(bands: List<Int>?): Result<String> {
+    fun setLteBands(bands: List<Int>?, networkMode: String = "03"): Result<String> {
         return try {
             refreshSesTokInfo(keepExistingSession = true)
             val lteHex = if (bands == null || bands.isEmpty()) {
@@ -235,7 +249,7 @@ class HuaweiHilinkClient(private val rawHost: String) {
 
             val body = """<?xml version="1.0" encoding="UTF-8"?>
 <request>
-  <NetworkMode>03</NetworkMode>
+  <NetworkMode>$networkMode</NetworkMode>
   <NetworkBand>3FFFFFFF</NetworkBand>
   <LTEBand>$lteHex</LTEBand>
 </request>"""
