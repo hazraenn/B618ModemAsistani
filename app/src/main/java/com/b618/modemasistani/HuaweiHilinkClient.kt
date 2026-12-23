@@ -1,6 +1,9 @@
 package com.b618.modemasistani
 
 import android.util.Base64
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,18 +20,38 @@ class HuaweiHilinkClient(private val rawHost: String) {
         "http://${rawHost.trim().trimEnd('/')}"
     }
 
+    // Oturum cerezini (SessionID) otomatik korur ve gunceller
+    private val cookieStore = HashMap<String, MutableList<Cookie>>()
+    private val cookieJar = object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isNotEmpty()) {
+                val list = cookieStore.getOrPut(url.host) { mutableListOf() }
+                for (c in cookies) {
+                    list.removeAll { it.name == c.name }
+                    list.add(c)
+                }
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            return cookieStore[url.host].orEmpty()
+        }
+    }
+
     private val client = OkHttpClient.Builder()
+        .cookieJar(cookieJar)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .writeTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private var sessionCookie: String = ""
+    private var sessionHeader: String = ""
     private var requestToken: String = ""
     private val xmlMediaType = "application/xml; charset=utf-8".toMediaType()
 
     private fun extractTag(xml: String, tag: String): String? {
-        val matcher = Pattern.compile("<$tag>(.*?)</$tag>", Pattern.DOTALL).matcher(xml)
+        val matcher = Pattern.compile("<$tag>(.*?)</$tag>", Pattern.DOTALL or Pattern.CASE_INSENSITIVE)
+            .matcher(xml)
         return if (matcher.find()) matcher.group(1)?.trim() else null
     }
 
@@ -48,31 +71,51 @@ class HuaweiHilinkClient(private val rawHost: String) {
         return if (match.find()) match.group()?.toIntOrNull() else null
     }
 
-    private fun refreshSesTokInfo() {
+    private fun refreshSesTokInfo(keepExistingSession: Boolean = false) {
         val reqBuilder = Request.Builder().url("$baseUrl/api/webserver/SesTokInfo").get()
-        if (sessionCookie.isNotEmpty()) {
-            reqBuilder.header("Cookie", sessionCookie)
+        if (keepExistingSession && sessionHeader.isNotEmpty() && cookieStore.isEmpty()) {
+            reqBuilder.header("Cookie", sessionHeader)
         }
         client.newCall(reqBuilder.build()).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             val ses = extractTag(body, "SesInfo")
             val tok = extractTag(body, "TokInfo")
-            if (!ses.isNullOrEmpty()) sessionCookie = ses
+            if (!ses.isNullOrEmpty() && (!keepExistingSession || sessionHeader.isEmpty())) {
+                sessionHeader = ses
+            }
             if (!tok.isNullOrEmpty()) requestToken = tok
             val setCookie = resp.header("Set-Cookie")
-            if (sessionCookie.isEmpty() && !setCookie.isNullOrEmpty()) {
-                sessionCookie = setCookie.substringBefore(";")
+            if (!setCookie.isNullOrEmpty() && (!keepExistingSession || sessionHeader.isEmpty())) {
+                sessionHeader = setCookie.substringBefore(";")
             }
+        }
+    }
+
+    private fun applyHeaders(builder: Request.Builder) {
+        if (cookieStore.isEmpty() && sessionHeader.isNotEmpty()) {
+            builder.header("Cookie", sessionHeader)
+        }
+        if (requestToken.isNotEmpty()) {
+            builder.header("__RequestVerificationToken", requestToken)
+        }
+    }
+
+    private fun captureTokenAndCookie(resp: okhttp3.Response) {
+        val nextTok = resp.header("__RequestVerificationToken")
+        if (!nextTok.isNullOrEmpty()) {
+            requestToken = nextTok.split("#").first().trim()
+        }
+        val setCookie = resp.header("Set-Cookie")
+        if (!setCookie.isNullOrEmpty()) {
+            sessionHeader = setCookie.substringBefore(";")
         }
     }
 
     private fun getXml(path: String): String {
         val reqBuilder = Request.Builder().url("$baseUrl$path").get()
-        if (sessionCookie.isNotEmpty()) reqBuilder.header("Cookie", sessionCookie)
-        if (requestToken.isNotEmpty()) reqBuilder.header("__RequestVerificationToken", requestToken)
+        applyHeaders(reqBuilder)
         client.newCall(reqBuilder.build()).execute().use { resp ->
-            val nextTok = resp.header("__RequestVerificationToken")
-            if (!nextTok.isNullOrEmpty()) requestToken = nextTok
+            captureTokenAndCookie(resp)
             return resp.body?.string().orEmpty()
         }
     }
@@ -81,18 +124,20 @@ class HuaweiHilinkClient(private val rawHost: String) {
         val reqBuilder = Request.Builder()
             .url("$baseUrl$path")
             .post(xmlBody.toRequestBody(xmlMediaType))
-        if (sessionCookie.isNotEmpty()) reqBuilder.header("Cookie", sessionCookie)
-        if (requestToken.isNotEmpty()) reqBuilder.header("__RequestVerificationToken", requestToken)
+        applyHeaders(reqBuilder)
         client.newCall(reqBuilder.build()).execute().use { resp ->
-            val nextTok = resp.header("__RequestVerificationToken")
-            if (!nextTok.isNullOrEmpty()) requestToken = nextTok.split("#").first()
+            captureTokenAndCookie(resp)
             return resp.body?.string().orEmpty()
         }
     }
 
     fun login(username: String, password: String): Result<Unit> {
         return try {
-            refreshSesTokInfo()
+            cookieStore.clear()
+            sessionHeader = ""
+            requestToken = ""
+            refreshSesTokInfo(keepExistingSession = false)
+
             if (requestToken.isEmpty()) {
                 return Result.failure(Exception("Modemden oturum anahtarı alınamadı ($baseUrl)."))
             }
@@ -119,7 +164,7 @@ class HuaweiHilinkClient(private val rawHost: String) {
 
             val resp = postXml("/api/user/login", body)
             if (resp.contains("<response>OK</response>")) {
-                refreshSesTokInfo()
+                refreshSesTokInfo(keepExistingSession = true)
                 Result.success(Unit)
             } else {
                 val errCode = extractTag(resp, "code") ?: "bilinmiyor"
@@ -137,8 +182,12 @@ class HuaweiHilinkClient(private val rawHost: String) {
 
     fun fetchSignalData(): Result<SignalData> {
         return try {
-            refreshSesTokInfo()
             val signalXml = getXml("/api/device/signal")
+            val errCode = extractTag(signalXml, "code")
+            if (signalXml.contains("<error>") && !errCode.isNullOrEmpty()) {
+                return Result.failure(Exception("Modem sinyal izni vermedi (Kod: $errCode). Tekrar Bağlan ve Ölç'e bas."))
+            }
+
             val statusXml = getXml("/api/monitoring/status")
             val netModeXml = getXml("/api/net/net-mode")
             val deviceXml = getXml("/api/device/information")
@@ -172,7 +221,7 @@ class HuaweiHilinkClient(private val rawHost: String) {
 
     fun setLteBands(bands: List<Int>?): Result<String> {
         return try {
-            refreshSesTokInfo()
+            refreshSesTokInfo(keepExistingSession = true)
             val lteHex = if (bands == null || bands.isEmpty()) {
                 "7FFFFFFFFFFFFFFF"
             } else {
