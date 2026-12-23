@@ -20,7 +20,6 @@ class HuaweiHilinkClient(private val rawHost: String) {
         "http://${rawHost.trim().trimEnd('/')}"
     }
 
-    // Oturum cerezini (SessionID) otomatik korur ve gunceller
     private val cookieStore = HashMap<String, MutableList<Cookie>>()
     private val cookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -144,9 +143,7 @@ class HuaweiHilinkClient(private val rawHost: String) {
 
             val stateXml = getXml("/api/user/state-login")
             val state = extractTag(stateXml, "State")
-            if (state == "0") {
-                return Result.success(Unit)
-            }
+            if (state == "0") return Result.success(Unit)
 
             val passwordType = extractTag(stateXml, "password_type") ?: "4"
             val encodedPass = if (passwordType == "4") {
@@ -185,12 +182,13 @@ class HuaweiHilinkClient(private val rawHost: String) {
             val signalXml = getXml("/api/device/signal")
             val errCode = extractTag(signalXml, "code")
             if (signalXml.contains("<error>") && !errCode.isNullOrEmpty()) {
-                return Result.failure(Exception("Modem sinyal izni vermedi (Kod: $errCode). Tekrar Bağlan ve Ölç'e bas."))
+                return Result.failure(Exception("Modem sinyal izni vermedi (Kod: $errCode). Tekrar 'Bağlan ve Ölç'e bas."))
             }
 
             val statusXml = getXml("/api/monitoring/status")
             val netModeXml = getXml("/api/net/net-mode")
             val deviceXml = getXml("/api/device/information")
+            val trafficXml = try { getXml("/api/monitoring/traffic-statistics") } catch (_: Exception) { "" }
 
             val netTypeCode = extractTag(statusXml, "CurrentNetworkType")
             val netType = when (netTypeCode) {
@@ -211,7 +209,10 @@ class HuaweiHilinkClient(private val rawHost: String) {
                 ulBandwidth = extractTag(signalXml, "ulbandwidth") ?: "--",
                 networkType = netType,
                 allowedLteBandHex = extractTag(netModeXml, "LTEBand") ?: "--",
-                deviceName = extractTag(deviceXml, "DeviceName") ?: "Huawei B618s-22d"
+                deviceName = extractTag(deviceXml, "DeviceName") ?: "Huawei B618s-22d",
+                downloadRateBps = extractTag(trafficXml, "CurrentDownloadRate")?.toLongOrNull() ?: 0L,
+                uploadRateBps = extractTag(trafficXml, "CurrentUploadRate")?.toLongOrNull() ?: 0L,
+                connectedUsers = extractTag(statusXml, "CurrentWifiUser")?.toIntOrNull()
             )
             Result.success(data)
         } catch (e: Exception) {
@@ -248,6 +249,37 @@ class HuaweiHilinkClient(private val rawHost: String) {
             }
         } catch (e: Exception) {
             Result.failure(Exception("Bant isteği hatası: ${e.message}"))
+        }
+    }
+
+    fun reconnectMobileData(): Result<Unit> {
+        return try {
+            refreshSesTokInfo(keepExistingSession = true)
+            val offXml = """<?xml version="1.0" encoding="UTF-8"?><request><dataswitch>0</dataswitch></request>"""
+            postXml("/api/dialup/mobile-dataswitch", offXml)
+            Thread.sleep(2500)
+            refreshSesTokInfo(keepExistingSession = true)
+            val onXml = """<?xml version="1.0" encoding="UTF-8"?><request><dataswitch>1</dataswitch></request>"""
+            val resp = postXml("/api/dialup/mobile-dataswitch", onXml)
+            if (resp.contains("<response>OK</response>")) Result.success(Unit)
+            else Result.failure(Exception("Bağlantı yenileme başarısız."))
+        } catch (e: Exception) {
+            Result.failure(Exception("Yenileme hatası: ${e.message}"))
+        }
+    }
+
+    fun rebootModem(): Result<Unit> {
+        return try {
+            refreshSesTokInfo(keepExistingSession = true)
+            val body = """<?xml version="1.0" encoding="UTF-8"?><request><Control>1</Control></request>"""
+            val resp = postXml("/api/device/control", body)
+            if (resp.contains("<response>OK</response>")) Result.success(Unit)
+            else {
+                val code = extractTag(resp, "code") ?: "bilinmiyor"
+                Result.failure(Exception("Yeniden başlatma başarısız (Kod: $code)"))
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Reboot hatası: ${e.message}"))
         }
     }
 }

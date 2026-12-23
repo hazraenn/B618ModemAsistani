@@ -3,6 +3,7 @@ package com.b618.modemasistani
 object SignalAnalyzer {
 
     fun calculateScore(data: SignalData): Int {
+        if (data.rsrp == null && data.sinr == null && data.rsrq == null) return 0
         val rsrpScore = when (val v = data.rsrp) {
             null -> 35
             in -80..0 -> 100
@@ -55,60 +56,108 @@ object SignalAnalyzer {
         else -> "Zayıf (Çok Yoğun)"
     }
 
-    fun diagnose(data: SignalData): DiagnosisResult {
+    fun diagnose(data: SignalData, history: List<SignalHistoryEntry> = emptyList()): DiagnosisResult {
+        if (data.rsrp == null && data.sinr == null && data.rsrq == null) {
+            return DiagnosisResult(
+                score = 0,
+                title = "Sinyal Verisi Okunamadı",
+                body = "Modemden RSRP / SINR verisi alınamadı. Wi-Fi bağlantını ve modem şifreni kontrol edip tekrar 'Bağlan ve Ölç' tuşuna bas.",
+                actionLabel = null,
+                action = AiAction.None,
+                severity = Severity.WARNING
+            )
+        }
+
         val score = calculateScore(data)
-        val tips = mutableListOf<String>()
+        val reasons = mutableListOf<String>()
         var severity = Severity.GOOD
+        var action: AiAction = AiAction.None
+        var actionLabel: String? = null
 
         val rsrp = data.rsrp
         val sinr = data.sinr
         val rsrq = data.rsrq
-        val band = data.band.trim()
+        val band = data.band.trim().removePrefix("B").removePrefix("b")
 
-        if (band == "20" || band == "B20" || band == "8" || band == "B8") {
+        // Geçmiş analiz: Bant atlaması ve hücre değişimi tespiti
+        val recentBands = history.takeLast(8).map { it.band }.filter { it != "--" }.distinct()
+        val recentCells = history.takeLast(8).map { it.cellId }.filter { it != "--" }.distinct()
+        val bandHopping = recentBands.size >= 2
+        val cellHopping = recentCells.size >= 2
+
+        if (bandHopping) {
             severity = Severity.WARNING
-            tips.add("• Modem şu an kapsama odaklı ama yavaş/kalabalık olan B$band bandına bağlı. Bu yüzden hızın 10-25 Mbps seviyelerine düşüyor olabilir. Aşağıdaki '4. Tek Tıkla Bant Kilitleme' bölümünden B1, B3 veya B1+B3 dene.")
+            reasons.add("• AI Tespit: Son ölçümlerde modem B${recentBands.joinToString(" ↔ B")} arasında atlama yaptı. Hızının 10–70 Mbps arası oynamasının ana nedeni bu.")
+            action = AiAction.RunAutoOptimize
+            actionLabel = "En İyi Bandı Otomatik Bul ve Kilitle"
+        }
+
+        if (cellHopping) {
+            if (severity == Severity.GOOD) severity = Severity.WARNING
+            reasons.add("• AI Tespit: Modem sürekli farklı baz istasyonu hücresine (${recentCells.size} farklı Cell ID) geçiyor.")
+        }
+
+        if (band == "20" || band == "8") {
+            severity = Severity.WARNING
+            reasons.add("• Karar: Şu an kapsama odaklı ama yavaş/kalabalık olan B$band bandındasın. Daha hızlı B1+B3 bandına geçmeni öneriyorum.")
+            if (action is AiAction.None) {
+                action = AiAction.LockBand("B1+B3", listOf(1, 3))
+                actionLabel = "B1+B3 Bandını Şimdi Kilitle"
+            }
         }
 
         if (rsrp != null && rsrp < -100) {
             severity = Severity.CRITICAL
-            tips.add("• RSRP çok düşük ($rsrp dBm): Sinyal eve zayıf ulaşıyor. Modemi mutlaka dışarı bakan pencere kenarına ve yüksek bir yere al. Tüm camlarda -100 dBm altındaysa 2 adet TS-9 uçlu dış anten belirgin fark yaratır.")
+            reasons.add("• RSRP çok düşük ($rsrp dBm): Sinyal eve zayıf giriyor. Modemi mutlaka dışarı bakan pencere kenarına ve yüksekte koy; tüm pencerelerde -100 altıysa 2 adet TS-9 dış anten gerekir.")
+            if (action is AiAction.None) {
+                action = AiAction.RunAutoOptimize
+                actionLabel = "En İyi Bandı Otomatik Test Et"
+            }
         } else if (rsrp != null && rsrp < -90) {
             if (severity == Severity.GOOD) severity = Severity.WARNING
-            tips.add("• RSRP orta seviyede ($rsrp dBm): Modemi birkaç metre daha pencereye yaklaştırmak veya yönünü baz istasyonuna çevirmek hızı artırır.")
+            reasons.add("• RSRP orta seviyede ($rsrp dBm): Modemi cama birkaç metre daha yaklaştırmak hızı artırır.")
         }
 
-        if (sinr != null && sinr < 5) {
+        if (sinr != null && sinr < 3) {
             severity = Severity.CRITICAL
-            tips.add("• SINR çok düşük ($sinr dB): Ortamda gürültü/parazit yüksek. Hızın aniden 10 Mbps'ye düşüp 70 Mbps'ye çıkmasının ana sebebi budur. Modemi TV, ayna, metal yüzey ve kalın duvarlardan uzaklaştır; farklı bant (B1/B3/B7) kilitle.")
+            reasons.add("• SINR çok düşük ($sinr dB): Ortamda ciddi parazit veya baz istasyonu yükü var. Önce oto-optimizasyonla temiz bandı bulalım; düzelmezse bağlantıyı yenile.")
+            if (action is AiAction.None) {
+                action = AiAction.RunAutoOptimize
+                actionLabel = "Temiz Bandı Otomatik Bul"
+            }
         } else if (sinr != null && sinr < 13) {
             if (severity == Severity.GOOD) severity = Severity.WARNING
-            tips.add("• SINR orta seviyede ($sinr dB): Sinyal temizliğini artırmak için modem konumunu birkaç cm/derece oynatarak en yüksek SINR değerini yakala.")
+            reasons.add("• SINR orta ($sinr dB): Modemin yerini birkaç cm/derece çevirip yüksek SINR yakalamaya çalış.")
         }
 
         if (rsrq != null && rsrq < -14) {
             if (severity == Severity.GOOD) severity = Severity.WARNING
-            tips.add("• RSRQ düşük ($rsrq dB): Bağlandığın baz istasyonunda yoğunluk var. Akşam saatlerinde hız dalgalanması bundan kaynaklanır; farklı bir frekans bandı (ör. B7 veya B1+B3) kilitlemek yardımcı olabilir.")
+            reasons.add("• RSRQ düşük ($rsrq dB): Bağlandığın baz istasyonu yoğun. Bağlantıyı yenileyip (yeni IP/oturum) tekrar ölçmek veya bant kilitlemek fayda sağlar.")
+            if (action is AiAction.None) {
+                action = AiAction.ReconnectData
+                actionLabel = "Bağlantıyı Yenile (Temiz Oturum)"
+            }
         }
 
-        if (rsrp != null && rsrp >= -90 && sinr != null && sinr >= 13 && rsrq != null && rsrq >= -12) {
-            tips.add("• Sinyal değerlerin gayet sağlıklı! Modeminde donanımsal bir sorun görünmüyor. Ev içi cihazlarında hız düşükse 2.4 GHz yerine 5 GHz Wi-Fi ağına bağlanarak veya Ethernet kablosuyla test et.")
-        }
-
-        if (tips.isEmpty()) {
-            tips.add("• Tüm değerler okunamadıysa modemin Wi-Fi ağına bağlı olduğundan ve giriş bilgilerinin doğru olduğundan emin ol.")
+        if (score >= 78 && !bandHopping && severity == Severity.GOOD) {
+            reasons.add("• Mükemmel! Modem şu an ideal değerlerle çalışıyor ($score/100). Ev içi cihazlarında hız düşük görünüyorsa 2.4 GHz yerine 5 GHz Wi-Fi ağına bağlı olduğundan emin ol.")
+        } else if (action is AiAction.None && score < 70) {
+            action = AiAction.RunAutoOptimize
+            actionLabel = "Otomatik En İyi Bandı Bul"
         }
 
         val title = when (severity) {
-            Severity.GOOD -> "Bağlantı Sağlıklı (Skor: $score/100)"
-            Severity.WARNING -> "İyileştirilebilir Dalgalanma Tespit Edildi (Skor: $score/100)"
-            Severity.CRITICAL -> "Zayıf Sinyal / Parazit Tespit Edildi (Skor: $score/100)"
+            Severity.GOOD -> "AI Kararı: Bağlantı İyi ($score/100)"
+            Severity.WARNING -> "AI Kararı: İyileştirme Fırsatı Var ($score/100)"
+            Severity.CRITICAL -> "AI Kararı: Müdahale Öneriliyor ($score/100)"
         }
 
         return DiagnosisResult(
             score = score,
             title = title,
-            body = tips.joinToString("\n\n"),
+            body = reasons.joinToString("\n\n"),
+            actionLabel = actionLabel,
+            action = action,
             severity = severity
         )
     }
@@ -126,6 +175,16 @@ object SignalAnalyzer {
             if (bands.isEmpty()) "0x$clean" else bands.joinToString("+")
         } catch (_: Exception) {
             "0x$clean"
+        }
+    }
+
+    fun formatRate(bytesPerSec: Long): String {
+        val mbps = (bytesPerSec * 8.0) / 1_000_000.0
+        return if (mbps >= 0.1) {
+            String.format("%.1f Mbps", mbps)
+        } else {
+            val kbps = (bytesPerSec * 8.0) / 1_000.0
+            String.format("%.0f Kbps", kbps)
         }
     }
 }
